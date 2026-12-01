@@ -47,6 +47,8 @@ object Messages : Table("messages") {
     val transport = varchar("transport", 100)
         .transform(wrap = { MessageTransport.fromValue(it) }, unwrap = { it.value })
 
+    val officeSystem = text("office_system").nullable()
+
     val publishedAt = timestamp("published_at").nullable()
 
     val messageType = enumerationByName("message_type", 100, MessageType::class)
@@ -68,7 +70,8 @@ interface MessageRepository {
         externalRefId: Uuid,
         messageType: MessageType,
         lastStateChange: Instant,
-        transport: MessageTransport = EDI_2_0
+        transport: MessageTransport = EDI_2_0,
+        officeSystem: String? = null
     ): Either<LifecycleError, CreateStateResult>
 
     suspend fun updateState(
@@ -98,7 +101,8 @@ class ExposedMessageRepository(private val database: Database) : MessageReposito
         externalRefId: Uuid,
         messageType: MessageType,
         lastStateChange: Instant,
-        transport: MessageTransport
+        transport: MessageTransport,
+        officeSystem: String?
     ): Either<LifecycleError, CreateStateResult> = either {
         findById(id)?.let { existing ->
             return lifecycleId(
@@ -112,6 +116,7 @@ class ExposedMessageRepository(private val database: Database) : MessageReposito
             insert[Messages.id] = id
             insert[Messages.externalRefId] = externalRefId
             insert[Messages.messageType] = messageType
+            insert[Messages.officeSystem] = officeSystem
             insert[Messages.transport] = transport
             insert[Messages.externalDeliveryState] = null
             insert[Messages.appRecStatus] = null
@@ -258,7 +263,8 @@ class ExposedMessageRepository(private val database: Database) : MessageReposito
         this[Messages.createdAt],
         this[Messages.updatedAt],
         this[Messages.transport],
-        this[Messages.publishedAt]
+        this[Messages.publishedAt],
+        this[Messages.officeSystem]
     )
 }
 
@@ -275,7 +281,8 @@ class FakeMessageRepository : MessageRepository {
         externalRefId: Uuid,
         messageType: MessageType,
         lastStateChange: Instant,
-        transport: MessageTransport
+        transport: MessageTransport,
+        officeSystem: String?
     ): Either<LifecycleError, CreateStateResult> {
         val existingById = messagesById[id]
         if (existingById != null) {
@@ -306,7 +313,8 @@ class FakeMessageRepository : MessageRepository {
             lastStateChange = lastStateChange,
             createdAt = lastStateChange,
             updatedAt = lastStateChange,
-            transport = transport
+            transport = transport,
+            officeSystem = officeSystem
         )
 
         messagesById[id] = newMessage

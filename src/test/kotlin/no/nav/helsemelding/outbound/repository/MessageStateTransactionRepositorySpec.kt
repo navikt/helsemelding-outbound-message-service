@@ -59,6 +59,7 @@ class MessageStateTransactionRepositorySpec : StringSpec({
             messageState.messageType shouldBe DIALOG
             messageState.transport shouldBe EDI_2_0
             messageState.publishedAt.shouldBeNull()
+            messageState.officeSystem.shouldBeNull()
 
             messageState.externalDeliveryState shouldBe null
             messageState.appRecStatus shouldBe null
@@ -98,10 +99,11 @@ class MessageStateTransactionRepositorySpec : StringSpec({
     "record state change – with previous initial state" {
         resourceScope {
             val database = database(container.jdbcUrl)
+            val messageRepository = ExposedMessageRepository(database)
 
             val transactionRepository = ExposedMessageStateTransactionRepository(
                 database,
-                ExposedMessageRepository(database),
+                messageRepository,
                 ExposedMessageStateHistoryRepository(database)
             )
 
@@ -114,9 +116,10 @@ class MessageStateTransactionRepositorySpec : StringSpec({
                     id = id,
                     externalRefId = externalRefId,
                     messageType = DIALOG,
-                    occurredAt = now
+                    occurredAt = now,
+                    officeSystem = "test-office"
                 )
-            )
+            ).shouldBeRight()
 
             val messageStateSnapshot = transactionRepository.recordStateChange(
                 UpdateState(
@@ -130,6 +133,8 @@ class MessageStateTransactionRepositorySpec : StringSpec({
                 )
             )
 
+            messageStateSnapshot.messageState.officeSystem shouldBe "test-office"
+            messageRepository.findById(id)?.officeSystem shouldBe "test-office"
             messageStateSnapshot.messageStateChanges.size shouldBe 2
 
             val messageStateChange = messageStateSnapshot.messageStateChanges.last()

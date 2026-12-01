@@ -22,6 +22,7 @@ class MessageReceiverSpec : KafkaSpec({
             val record = ProducerRecord(topic, id.toString(), payload).apply {
                 headers().add("sourceSystem", "test-system".toByteArray())
                 headers().add("ediVersion", "EDI_1.0".toByteArray())
+                headers().add("officeSystem", "test-office".toByteArray())
             }
             publisher.publishScope { publish(record) }
             val kafka = kafkaReceiver()
@@ -32,6 +33,7 @@ class MessageReceiverSpec : KafkaSpec({
                 received.message.payload shouldBe payload
                 received.message.sourceSystem shouldBe "test-system"
                 received.message.ediVersion shouldBe "EDI_1.0"
+                received.message.officeSystem shouldBe "test-office"
             }
         }
     }
@@ -45,20 +47,24 @@ class MessageReceiverSpec : KafkaSpec({
                 val message = awaitItem().message
                 message.sourceSystem shouldBe "UNKNOWN"
                 message.ediVersion shouldBe null
+                message.officeSystem shouldBe null
             }
         }
     }
 
-    "leaves ediVersion unset when the header has no value" {
+    "leaves optional fields unset when their headers have no value" {
         resourceScope {
             val publisher = kafkaPublisher()
             val record = ProducerRecord(topic, Uuid.random().toString(), "data".toByteArray()).apply {
                 headers().add("ediVersion", null)
+                headers().add("officeSystem", null)
             }
             publisher.publishScope { publish(record) }
 
             MessageReceiver(topic, kafkaReceiver()).receiveMessages().test(timeout = kafkaTimeout) {
-                awaitItem().message.ediVersion shouldBe null
+                val message = awaitItem().message
+                message.ediVersion shouldBe null
+                message.officeSystem shouldBe null
             }
         }
     }

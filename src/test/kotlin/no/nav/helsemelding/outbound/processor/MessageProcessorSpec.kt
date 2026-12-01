@@ -8,9 +8,11 @@ import io.github.nomisRev.kafka.receiver.KafkaReceiver
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import no.nav.helsemelding.ediadapter.client.EdiAdapterError
+import no.nav.helsemelding.ediadapter.model.v3.PostMessageResponse
 import no.nav.helsemelding.jsonschema.core.model.ErrorCategory
 import no.nav.helsemelding.jsonschema.core.model.ErrorCode
 import no.nav.helsemelding.jsonschema.core.model.ErrorMessage
@@ -59,6 +61,27 @@ class MessageProcessorSpec : StringSpec({
 
     fun processor(service: MessageLifecycleService = lifecycle) =
         MessageProcessor(receiver, service, FakeMetrics(), publisher)
+
+    "should register officeSystem for both EDI versions" {
+        val officeSystem = "test-office"
+        adapter.givenPostMessage(PostMessageResponse(Uuid.random()).right())
+
+        for (ediVersion in listOf("EDI_1.0", "EDI_2.0")) {
+            val messageId = Uuid.random()
+            val message = DialogMessage(
+                id = messageId,
+                payload = validXml.encodeToByteArray(),
+                sourceSystem = "test-system",
+                ediVersion = ediVersion,
+                officeSystem = officeSystem
+            )
+
+            processor().processMessage(message).shouldBeRight()
+
+            val snapshot = stateService.getMessageSnapshotById(messageId).shouldNotBeNull()
+            snapshot.messageState.officeSystem shouldBe officeSystem
+        }
+    }
 
     "should send ErrorMessage to Kafka if extracting metadata fails" {
         val messageId = Uuid.random()
@@ -180,7 +203,8 @@ private fun failingLifecycle(error: LifecycleError): MessageLifecycleService = o
     override suspend fun registerOutgoingMessage(
         lifecycleId: Uuid,
         payload: ByteArray,
-        ediVersion: String?
+        ediVersion: String?,
+        officeSystem: String?
     ): Either<LifecycleError, MessageStateSnapshot> = error.left()
 }
 
