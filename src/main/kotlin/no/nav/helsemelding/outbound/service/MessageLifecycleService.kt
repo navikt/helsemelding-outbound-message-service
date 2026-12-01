@@ -47,7 +47,8 @@ interface MessageLifecycleService {
     suspend fun registerOutgoingMessage(
         lifecycleId: Uuid,
         payload: ByteArray,
-        ediVersion: String? = null
+        ediVersion: String? = null,
+        officeSystem: String? = null
     ): Either<LifecycleError, MessageStateSnapshot>
 }
 
@@ -62,10 +63,11 @@ class MessageLifecycleOrchestratorService(
     override suspend fun registerOutgoingMessage(
         lifecycleId: Uuid,
         payload: ByteArray,
-        ediVersion: String?
+        ediVersion: String?,
+        officeSystem: String?
     ): Either<LifecycleError, MessageStateSnapshot> = either {
         when (val messageStateSnapshot = messageStateService.getMessageSnapshotById(lifecycleId)) {
-            null -> registerNewMessage(lifecycleId, payload, ediVersion)
+            null -> registerNewMessage(lifecycleId, payload, ediVersion, officeSystem)
             else -> registerExistingMessage(messageStateSnapshot, payload)
         }
     }
@@ -85,33 +87,36 @@ class MessageLifecycleOrchestratorService(
     private suspend fun Raise<LifecycleError>.registerNewMessage(
         lifecycleId: Uuid,
         payload: ByteArray,
-        ediVersion: String?
+        ediVersion: String?,
+        officeSystem: String?
     ): MessageStateSnapshot {
         val transport = ensureNotNull(MessageTransport.fromEdiVersion(ediVersion)) {
             LifecycleError.InvalidEdiVersion(lifecycleId)
         }
         val metadata = extractMetadata(lifecycleId, payload)
         return when (transport) {
-            EDI_1_0 -> registerEdiMessage(lifecycleId, payload)
-            EDI_2_0 -> registerEdiAdapterMessage(lifecycleId, metadata, payload)
+            EDI_1_0 -> registerEdiMessage(lifecycleId, payload, officeSystem)
+            EDI_2_0 -> registerEdiAdapterMessage(lifecycleId, metadata, payload, officeSystem)
         }
     }
 
     private suspend fun Raise<LifecycleError>.registerEdiMessage(
         lifecycleId: Uuid,
-        payload: ByteArray
+        payload: ByteArray,
+        officeSystem: String?
     ): MessageStateSnapshot {
-        initializeState(lifecycleId, lifecycleId, EDI_1_0)
+        initializeState(lifecycleId, lifecycleId, EDI_1_0, officeSystem)
         return publishToEdi(lifecycleId, payload)
     }
 
     private suspend fun Raise<LifecycleError>.registerEdiAdapterMessage(
         lifecycleId: Uuid,
         metadata: MessageMetadata,
-        payload: ByteArray
+        payload: ByteArray,
+        officeSystem: String?
     ): MessageStateSnapshot {
         val externalRefId = sendMessage(lifecycleId, metadata.toRequest(payload))
-        return initializeState(lifecycleId, externalRefId, EDI_2_0)
+        return initializeState(lifecycleId, externalRefId, EDI_2_0, officeSystem)
     }
 
     private suspend fun Raise<LifecycleError>.publishToEdi(
@@ -168,14 +173,16 @@ class MessageLifecycleOrchestratorService(
     private suspend fun Raise<LifecycleError>.initializeState(
         lifecycleId: Uuid,
         externalRefId: Uuid,
-        transport: MessageTransport
+        transport: MessageTransport,
+        officeSystem: String?
     ): MessageStateSnapshot =
         messageStateService.createInitialState(
             CreateState(
                 id = lifecycleId,
                 externalRefId = externalRefId,
                 messageType = DIALOG,
-                transport = transport
+                transport = transport,
+                officeSystem = officeSystem
             )
         )
             .bind()

@@ -15,7 +15,8 @@ data class MessageState(
     val createdAt: Instant,
     val updatedAt: Instant,
     val transport: MessageTransport = EDI_2_0,
-    val publishedAt: Instant? = null
+    val publishedAt: Instant? = null,
+    val officeSystem: String? = null
 )
 
 fun MessageState.formatUnchanged(): String = "${logPrefix()} No state transition (no persisted change)"

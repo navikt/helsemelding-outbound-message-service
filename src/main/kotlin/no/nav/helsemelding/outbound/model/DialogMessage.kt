@@ -8,5 +8,6 @@ data class DialogMessage(
     val id: Uuid, // TODO: Might be OriginalMsgId
     val payload: ByteArray,
     val sourceSystem: String,
-    val ediVersion: String? = null
+    val ediVersion: String? = null,
+    val officeSystem: String? = null
 )

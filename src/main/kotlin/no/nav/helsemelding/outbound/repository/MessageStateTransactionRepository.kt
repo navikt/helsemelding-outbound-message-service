@@ -31,7 +31,8 @@ class ExposedMessageStateTransactionRepository(
                 externalRefId = createState.externalRefId,
                 messageType = createState.messageType,
                 lastStateChange = createState.occurredAt,
-                transport = createState.transport
+                transport = createState.transport,
+                officeSystem = createState.officeSystem
             )
                 .bind()
 
@@ -89,7 +90,8 @@ class FakeMessageStateTransactionRepository(
             externalRefId = createState.externalRefId,
             messageType = createState.messageType,
             lastStateChange = createState.occurredAt,
-            transport = createState.transport
+            transport = createState.transport,
+            officeSystem = createState.officeSystem
         )
             .bind()
 

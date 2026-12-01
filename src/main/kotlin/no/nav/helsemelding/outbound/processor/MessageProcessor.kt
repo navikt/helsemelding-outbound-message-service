@@ -61,9 +61,10 @@ class MessageProcessor(
         tracer.withSpan("Process and send message") {
             either {
                 val registration = messageLifecycleService.registerOutgoingMessage(
-                    dialogMessage.id,
-                    dialogMessage.payload,
-                    dialogMessage.ediVersion
+                    lifecycleId = dialogMessage.id,
+                    payload = dialogMessage.payload,
+                    ediVersion = dialogMessage.ediVersion,
+                    officeSystem = dialogMessage.officeSystem
                 )
                 when (registration) {
                     is Left -> handleRegistrationFailure(dialogMessage, registration.value)
