@@ -1,8 +1,10 @@
 package no.nav.helsemelding.outbound.service
 
 import arrow.core.Either
+import arrow.core.getOrElse
 import arrow.core.raise.either
 import arrow.core.raise.ensure
+import arrow.core.raise.nullable
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.opentelemetry.api.GlobalOpenTelemetry
 import kotlinx.coroutines.CoroutineScope
@@ -14,12 +16,15 @@ import kotlinx.coroutines.flow.onEach
 import no.nav.helsemelding.ediadapter.client.EdiAdapterClient
 import no.nav.helsemelding.ediadapter.model.v3.DeleteNotificationsRequest
 import no.nav.helsemelding.ediadapter.model.v3.MarkAsDownloadedRequest
+import no.nav.helsemelding.ediadapter.model.v3.NotificationType.MESSAGE_APPREC_INFO_UPDATED
+import no.nav.helsemelding.ediadapter.model.v3.NotificationType.MESSAGE_DELIVERY_STATE_UPDATED
 import no.nav.helsemelding.ediadapter.model.v3.NotificationType.NEW_MESSAGE
 import no.nav.helsemelding.ediadapter.model.v3.NotificationType.REFUSED_MESSAGE
 import no.nav.helsemelding.ediadapter.model.v3.UnreadNotification
 import no.nav.helsemelding.outbound.FetchStatusError
 import no.nav.helsemelding.outbound.config
 import no.nav.helsemelding.outbound.model.AppRecPayload
+import no.nav.helsemelding.outbound.model.ExternalDeliveryState.ACKNOWLEDGED
 import no.nav.helsemelding.outbound.model.ExternalStatus
 import no.nav.helsemelding.outbound.model.MessageState
 import no.nav.helsemelding.outbound.model.formatExternal
@@ -65,15 +70,38 @@ class NotificationService(
                                 "${messageState.logPrefix()} Processing notification with " +
                                     "id: ${notification.notificationId} and type: ${notification.type}"
                             }
-                            fetchExternalStatus(messageState)
-                                .onLeft { failure ->
+                            val status = statusFromMetadata(notification, messageState)
+                                ?: fetchExternalStatus(messageState).getOrElse { failure ->
                                     throw NotificationProcessingException("${messageState.logPrefix()} Failed fetching status: $failure")
                                 }
-                                .onRight { processStatus(messageState, it) }
+                            processStatus(messageState, status)
                         }
                     }
                 deleteNotification(notification.notificationId)
             }
+        }
+    }
+
+    private fun statusFromMetadata(notification: UnreadNotification, message: MessageState): ExternalStatus? = nullable {
+        val current = message.externalDeliveryState.bind()
+        ensure(message.appRecStatus == null)
+
+        when (notification.type) {
+            MESSAGE_DELIVERY_STATE_UPDATED -> {
+                val delivery =
+                    notification.metadataForMessageDeliveryStateUpdated?.transportDeliveryState.bind().translate()
+                ensure(current != ACKNOWLEDGED || delivery == ACKNOWLEDGED)
+                ExternalStatus(delivery, appRecStatus = null)
+            }
+
+            MESSAGE_APPREC_INFO_UPDATED -> {
+                ensure(current == ACKNOWLEDGED)
+                val appRecSender = notification.notificationTriggeredByHerId.bind()
+                ensure(appRecSender != notification.notificationReceiverHerId)
+                notification.metadataForMessageApprecInfoUpdated?.translate(appRecSender)
+            }
+
+            else -> null
         }
     }
 
@@ -122,5 +150,4 @@ class NotificationService(
     }
 }
 
-internal class NotificationProcessingException(message: String, cause: Throwable? = null) :
-    RuntimeException(message, cause)
+internal class NotificationProcessingException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)

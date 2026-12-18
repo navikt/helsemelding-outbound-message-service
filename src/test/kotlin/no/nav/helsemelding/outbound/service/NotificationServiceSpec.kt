@@ -25,6 +25,9 @@ import no.nav.helsemelding.ediadapter.model.v3.ApprecInfo
 import no.nav.helsemelding.ediadapter.model.v3.DeleteNotificationsRequest
 import no.nav.helsemelding.ediadapter.model.v3.DeliveryState
 import no.nav.helsemelding.ediadapter.model.v3.DeliveryState.UNCONFIRMED
+import no.nav.helsemelding.ediadapter.model.v3.MetadataForMessageApprecInfoUpdated
+import no.nav.helsemelding.ediadapter.model.v3.MetadataForMessageDeliveryStateUpdated
+import no.nav.helsemelding.ediadapter.model.v3.MetadataForMessageSentStateUpdated
 import no.nav.helsemelding.ediadapter.model.v3.NotificationType
 import no.nav.helsemelding.ediadapter.model.v3.NotificationType.MESSAGE_APPREC_INFO_UPDATED
 import no.nav.helsemelding.ediadapter.model.v3.NotificationType.MESSAGE_DELIVERY_STATE_UPDATED
@@ -257,6 +260,106 @@ class NotificationServiceSpec : StringSpec(
             ediAdapterClient.deleteRequests shouldBe emptyList()
         }
 
+        "NEW → PENDING_TRANSPORT → PENDING_APPREC → REJECTED_APPREC fetches status only once" {
+            val (ediAdapterClient, messageService, statusPublisher, notificationService) = fixture()
+            val externalRefId = Uuid.random()
+            val appRecId = Uuid.random()
+            messageService.createInitialState(CreateState(Uuid.random(), externalRefId, DIALOG)).shouldBeRight()
+            ediAdapterClient.givenStatus(externalRefId, UNCONFIRMED, null)
+
+            val sent = notification(externalRefId, MESSAGE_SENT_STATE_UPDATED).copy(
+                metadataForMessageSentStateUpdated = MetadataForMessageSentStateUpdated(8142520)
+            )
+            val delivered = notification(externalRefId).copy(
+                metadataForMessageDeliveryStateUpdated = MetadataForMessageDeliveryStateUpdated(DeliveryState.ACKNOWLEDGED)
+            )
+            val apprec = notification(externalRefId, MESSAGE_APPREC_INFO_UPDATED).copy(
+                notificationTriggeredByHerId = 8142520,
+                metadataForMessageApprecInfoUpdated = MetadataForMessageApprecInfoUpdated(
+                    appRecStatus = ExternalAppRecStatus.REJECTED,
+                    appRecErrorList = listOf(AppRecError("E10", "Specific detail", "Description", "oid")),
+                    appRecMessageId = appRecId
+                )
+            )
+            val notifications = listOf(sent, delivered, apprec)
+            ediAdapterClient.notifications = notifications.map { it.right() }.asFlow()
+
+            notificationService.processNotifications(this).join()
+
+            ediAdapterClient.statusRequests shouldBe listOf(externalRefId)
+            statusPublisher.published.map { it.status } shouldBe listOf(
+                PENDING_TRANSPORT,
+                PENDING_APPREC,
+                MessageStatus.REJECTED_APPREC
+            )
+            val event = statusPublisher.published.last()
+            event.apprec!!.receiverHerId shouldBe 8142520
+            event.apprec.status shouldBe REJECTED.name
+            event.apprec.errorList.single().code shouldBe "E10"
+            ediAdapterClient.downloadedRequests.single().first shouldBe appRecId
+            ediAdapterClient.deleteRequests shouldBe notifications.map { DeleteNotificationsRequest(listOf(it.notificationId)) }
+            val messageStateSnapshot = messageService.getMessageSnapshotByExternalRefId(externalRefId)!!
+            messageStateSnapshot.messageState.appRecStatus shouldBe REJECTED
+        }
+
+        "PENDING_TRANSPORT → COMPLETED fetches status when apprec arrives before transport acknowledgement" {
+            val (ediAdapterClient, messageService, statusPublisher, notificationService) = fixture()
+            val externalRefId = Uuid.random()
+            messageService.createInitialState(CreateState(Uuid.random(), externalRefId, DIALOG)).shouldBeRight()
+            messageService.recordStateChange(
+                UpdateState(externalRefId, DIALOG, null, ExternalDeliveryState.UNCONFIRMED, null, null)
+            )
+
+            val apprec = notification(externalRefId, MESSAGE_APPREC_INFO_UPDATED).copy(
+                notificationTriggeredByHerId = 8142520,
+                metadataForMessageApprecInfoUpdated = MetadataForMessageApprecInfoUpdated(
+                    appRecStatus = OK,
+                    appRecMessageId = Uuid.random()
+                )
+            )
+            ediAdapterClient.givenStatus(externalRefId, DeliveryState.ACKNOWLEDGED, OK)
+            ediAdapterClient.notifications = flowOf(apprec.right())
+
+            notificationService.processNotifications(this).join()
+
+            ediAdapterClient.statusRequests shouldBe listOf(externalRefId)
+            statusPublisher.published.single().status shouldBe MessageStatus.COMPLETED
+            ediAdapterClient.downloadedRequests shouldBe emptyList()
+        }
+
+        "PENDING_APPREC → COMPLETED fetches status when notification metadata is incomplete or conflicting" {
+            val externalRefId = Uuid.random()
+            val metadata = MetadataForMessageApprecInfoUpdated(appRecStatus = OK, appRecMessageId = Uuid.random())
+            val apprec = notification(externalRefId, MESSAGE_APPREC_INFO_UPDATED).copy(
+                notificationTriggeredByHerId = 8142520,
+                metadataForMessageApprecInfoUpdated = metadata
+            )
+            val staleDelivery = notification(externalRefId).copy(
+                metadataForMessageDeliveryStateUpdated = MetadataForMessageDeliveryStateUpdated(UNCONFIRMED)
+            )
+            val notifications = listOf(
+                apprec.copy(notificationTriggeredByHerId = null),
+                apprec.copy(notificationTriggeredByHerId = senderHerId),
+                apprec.copy(metadataForMessageApprecInfoUpdated = metadata.copy(appRecStatus = null)),
+                apprec.copy(metadataForMessageApprecInfoUpdated = metadata.copy(appRecMessageId = null)),
+                staleDelivery,
+                notification(externalRefId)
+            )
+            for (notification in notifications) {
+                val (ediAdapterClient, messageService, statusPublisher, notificationService) = fixture()
+                messageService.createInitialState(CreateState(Uuid.random(), externalRefId, DIALOG)).shouldBeRight()
+                messageService.recordStateChange(UpdateState(externalRefId, DIALOG, null, ACKNOWLEDGED, null, null))
+                ediAdapterClient.givenStatus(externalRefId, DeliveryState.ACKNOWLEDGED, OK)
+                ediAdapterClient.notifications = flowOf(notification.right())
+
+                notificationService.processNotifications(this).join()
+
+                ediAdapterClient.statusRequests shouldBe listOf(externalRefId)
+                statusPublisher.published.single().status shouldBe MessageStatus.COMPLETED
+                ediAdapterClient.downloadedRequests shouldBe emptyList()
+            }
+        }
+
         "outgoing notifications refresh the referenced message" {
             for (type in listOf(
                 MESSAGE_SENT_STATE_UPDATED,
@@ -424,8 +527,13 @@ class NotificationServiceSpec : StringSpec(
                 val initial = messageService.createInitialState(CreateState(Uuid.random(), ref, DIALOG)).shouldBeRight()
                 ediAdapterClient.givenStatusList(ref, statuses)
 
+                val delivery = notification(ref).copy(
+                    metadataForMessageDeliveryStateUpdated = MetadataForMessageDeliveryStateUpdated(DeliveryState.ACKNOWLEDGED)
+                )
+                ediAdapterClient.notifications = flowOf(delivery.right())
+
                 shouldThrow<NotificationProcessingException> {
-                    coroutineScope { notificationService.processMessage(this, ediAdapterClient, initial.messageState) }
+                    coroutineScope { notificationService.processNotifications(this).join() }
                 }
 
                 messageService.getMessageSnapshotByExternalRefId(ref) shouldBe initial

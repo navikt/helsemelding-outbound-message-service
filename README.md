@@ -34,7 +34,7 @@ The service evaluates the latest available status, so it does not need to observ
 
 ## Design
 
-**Notification-driven updates.** Notifications identify messages that may have changed. Fetching their current status keeps evaluation based on the external system's latest view.
+**Notification-driven updates.** The first EDI 2.0 status lookup verifies that the message has exactly one receiver. Subsequent delivery notifications can update transport directly. After transport acknowledgement, the service uses AppRec metadata and treats the party that triggered the notification as the receipt sender. It fetches status for send-state notifications and when metadata is incomplete, ambiguous or inconsistent with the recorded state.
 
 **Restart recovery.** The service consumes unread notifications and deletes outgoing status notifications after successful processing or an intentional skip. Notifications that have not been deleted remain available after reconnection or restart. Stream and processing failures stop the application. Notification deletion failures are logged while processing continues. Replayed notifications do not produce new status events when the recorded outcome is unchanged.
 
